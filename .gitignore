@@ -2,6 +2,11 @@
 .DS_Store
 references/
 
+# draw.io Desktop drafts, backups, and temporary backup files
+.$*.dtmp
+.$*.bkp
+.drawio-bkp-*.tmp
+
 # Java compiler output and runtime logs
 *.class
 *.log
