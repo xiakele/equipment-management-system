@@ -1,0 +1,21 @@
+# Local files
+.DS_Store
+references/
+
+# Java compiler output and runtime logs
+*.class
+*.log
+
+# Maven and Gradle build outputs and caches
+target/
+build/
+.gradle/
+
+# IntelliJ IDEA and Eclipse project files and compiler output
+.idea/
+*.iml
+out/
+.classpath
+.project
+.settings/
+bin/
