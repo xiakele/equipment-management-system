@@ -1,6 +1,7 @@
 package equipmentdesk.domain;
 
 import java.time.LocalDate;
+import java.util.Objects;
 
 public class CheckoutRequest {
     private final String requestId;
@@ -12,11 +13,17 @@ public class CheckoutRequest {
 
     public CheckoutRequest(String requestId, Borrower borrower, EquipmentModel model,
                            Item assignedUnit, LocalDate submittedOn) {
+        if (requestId == null || requestId.isBlank()) {
+            throw new IllegalArgumentException("Request ID is required.");
+        }
         this.requestId = requestId;
-        this.borrower = borrower;
-        this.model = model;
-        this.assignedUnit = assignedUnit;
-        this.submittedOn = submittedOn;
+        this.borrower = Objects.requireNonNull(borrower, "borrower");
+        this.model = Objects.requireNonNull(model, "model");
+        this.assignedUnit = Objects.requireNonNull(assignedUnit, "assignedUnit");
+        if (assignedUnit.getModel() != model) {
+            throw new IllegalArgumentException("Assigned unit must belong to the requested model.");
+        }
+        this.submittedOn = Objects.requireNonNull(submittedOn, "submittedOn");
     }
 
     public String getRequestId() {
@@ -44,14 +51,21 @@ public class CheckoutRequest {
     }
 
     public void approve() {
-        status = RequestStatus.APPROVED;
+        transition(RequestStatus.PENDING, RequestStatus.APPROVED);
     }
 
     public void reject() {
-        status = RequestStatus.REJECTED;
+        transition(RequestStatus.PENDING, RequestStatus.REJECTED);
     }
 
     public void markFulfilled() {
-        status = RequestStatus.FULFILLED;
+        transition(RequestStatus.APPROVED, RequestStatus.FULFILLED);
+    }
+
+    private void transition(RequestStatus expected, RequestStatus next) {
+        if (status != expected) {
+            throw new IllegalStateException("Cannot change request " + requestId + " from " + status + " to " + next);
+        }
+        status = next;
     }
 }
