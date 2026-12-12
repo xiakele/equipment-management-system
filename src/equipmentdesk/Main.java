@@ -27,7 +27,7 @@ public final class Main {
 
     private Main(AppData appData, DataStore dataStore) {
         authenticationController = new AuthenticationController(appData, dataStore);
-        itemController = new ItemController(appData, dataStore);
+        itemController = new ItemController(appData, dataStore, authenticationController);
         requestController = new RequestController(appData, dataStore);
         loanController = new LoanController(appData, dataStore);
         accountController = new AccountController(appData, dataStore, authenticationController);
@@ -46,7 +46,7 @@ public final class Main {
         } catch (IOException | SecurityException exception) {
             SwingUtilities.invokeLater(() -> {
                 Theme.install();
-                JOptionPane.showMessageDialog(null, "Equipment Desk could not open the account store.\n"
+                JOptionPane.showMessageDialog(null, "Equipment Desk could not open its local data.\n"
                         + exception.getMessage(), "Equipment Desk", JOptionPane.ERROR_MESSAGE);
                 System.exit(1);
             });

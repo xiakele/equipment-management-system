@@ -18,6 +18,7 @@ public class BorrowerWindow extends JFrame {
     private static final String MY_REQUESTS = "My requests";
     private static final String MY_LOANS = "My loans";
 
+    private final Session session;
     private final Borrower borrower;
     private final ItemController itemController;
     private final RequestController requestController;
@@ -37,6 +38,7 @@ public class BorrowerWindow extends JFrame {
                           LoanController loanController, AuthenticationController authenticationController,
                           Runnable onSignOut) {
         super("Equipment Desk");
+        this.session = session;
         this.borrower = (Borrower) session.getAccount();
         this.itemController = itemController;
         this.requestController = requestController;
@@ -62,11 +64,11 @@ public class BorrowerWindow extends JFrame {
     }
 
     public void search(String keyword) {
-        browsePage.showCatalog(itemController.searchEquipment(keyword));
+        browsePage.showCatalog(itemController.searchEquipment(session, keyword));
     }
 
     public void selectEquipment(EquipmentModel model) {
-        selectedEntry = itemController.getAvailability(model);
+        selectedEntry = itemController.getAvailability(session, model);
         browsePage.showDetail(selectedEntry);
     }
 

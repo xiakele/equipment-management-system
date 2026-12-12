@@ -178,21 +178,21 @@ public class AdminWindow extends JFrame {
 
     public void openInventory() {
         inventoryPage.clearNotice();
-        List<EquipmentModel> models = itemController.searchEquipment("").stream().map(CatalogEntry::model).toList();
-        inventoryPage.setInventory(itemController.getInventory(), models);
+        List<EquipmentModel> models = itemController.searchEquipment(session, "").stream().map(CatalogEntry::model).toList();
+        inventoryPage.setInventory(itemController.getInventory(session), models);
         showPage(INVENTORY);
     }
 
     public void addEquipmentModel(ItemType type, String name, String category) {
-        boolean saved = itemController.addEquipmentModel(type, name, category);
+        boolean saved = itemController.addEquipmentModel(session, type, name, category);
         openInventory();
         inventoryPage.showNotice(saved
                 ? "Model added. Register units to make " + name + " available."
-                : "The model could not be added. Nothing changed.", saved ? Badge.Tone.POSITIVE : Badge.Tone.NEGATIVE);
+                : "Model name already in use or save failed.", saved ? Badge.Tone.POSITIVE : Badge.Tone.NEGATIVE);
     }
 
     public void registerUnit(EquipmentModel model, String assetId) {
-        boolean saved = itemController.registerUnit(model, assetId);
+        boolean saved = itemController.registerUnit(session, model, assetId);
         openInventory();
         inventoryPage.showNotice(saved
                 ? assetId + " registered as Available."
@@ -201,7 +201,7 @@ public class AdminWindow extends JFrame {
     }
 
     public void setDeviceAccessories(Device device, Set<Accessory> accessories) {
-        boolean saved = itemController.setDeviceAccessories(device, accessories);
+        boolean saved = itemController.setDeviceAccessories(session, device, accessories);
         openInventory();
         inventoryPage.showNotice(saved
                 ? "Accessory bundle saved for " + device.getAssetId() + "."
@@ -210,7 +210,7 @@ public class AdminWindow extends JFrame {
     }
 
     public void setStatus(Item item, ItemStatus status) {
-        boolean saved = itemController.updateStatus(item, status);
+        boolean saved = itemController.updateStatus(session, item, status);
         openInventory();
         if (!saved) {
             inventoryPage.showNotice("The status could not be changed. Nothing changed.", Badge.Tone.NEGATIVE);

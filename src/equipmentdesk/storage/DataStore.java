@@ -26,24 +26,40 @@ public final class DataStore implements AutoCloseable {
     private static final System.Logger LOGGER = System.getLogger(DataStore.class.getName());
 
     private final Path accountsFile;
+    private final Path inventoryFile;
     private final FileLock lock;
 
     public DataStore(Path directory) throws IOException {
         Files.createDirectories(directory);
         accountsFile = directory.resolve("accounts.properties");
+        inventoryFile = directory.resolve("inventory.properties");
         // Keep the lock on a separate file so it survives each account store replacement.
         lock = lockDirectory(directory.resolve("accounts.lock"));
     }
 
     public AppData load() throws IOException {
         AppData appData = new AppData();
+        loadAccounts(appData);
+        try (InputStream input = Files.newInputStream(inventoryFile, LinkOption.NOFOLLOW_LINKS)) {
+            Properties properties = new Properties();
+            properties.load(input);
+            InventorySnapshot.restore(appData, properties);
+        } catch (NoSuchFileException exception) {
+            // Existing account-only installations start with an empty catalog.
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            throw new IOException("The inventory store is malformed or has an unsupported version.", exception);
+        }
+        return appData;
+    }
+
+    private void loadAccounts(AppData appData) throws IOException {
         try {
             if (!Files.readAttributes(accountsFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
                     .isRegularFile()) {
                 throw new IOException("The account store must be a regular file.");
             }
         } catch (NoSuchFileException exception) {
-            return appData;
+            return;
         }
 
         Properties properties = new Properties();
@@ -79,7 +95,6 @@ public final class DataStore implements AutoCloseable {
             if (!hasActiveStaffLogin) {
                 throw new IllegalArgumentException("Missing active Staff login");
             }
-            return appData;
         } catch (IllegalArgumentException exception) {
             throw new IOException("The account store is malformed or has an unsupported version.", exception);
         }
@@ -106,7 +121,11 @@ public final class DataStore implements AutoCloseable {
         }
         properties.setProperty("version", STORE_VERSION);
         properties.setProperty("account.count", Integer.toString(count));
-        return write(properties);
+        return write(accountsFile, properties);
+    }
+
+    public boolean saveInventory(InventorySnapshot snapshot) {
+        return lock.isValid() && write(inventoryFile, snapshot.encode());
     }
 
     @Override
@@ -114,21 +133,22 @@ public final class DataStore implements AutoCloseable {
         lock.channel().close();
     }
 
-    private boolean write(Properties properties) {
+    private boolean write(Path file, Properties properties) {
         Path temporary = null;
         try {
-            Path directory = accountsFile.getParent();
+            Path directory = file.getParent();
+            String prefix = file.getFileName() + "-";
             if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
-                temporary = Files.createTempFile(directory, "accounts-", ".tmp",
+                temporary = Files.createTempFile(directory, prefix, ".tmp",
                         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
             } else {
-                temporary = Files.createTempFile(directory, "accounts-", ".tmp");
+                temporary = Files.createTempFile(directory, prefix, ".tmp");
             }
             try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
-                properties.store(Channels.newOutputStream(channel), "Equipment Desk accounts");
+                properties.store(Channels.newOutputStream(channel), "Equipment Desk " + file.getFileName());
                 channel.force(true);
             }
-            Files.move(temporary, accountsFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             return true;
         } catch (IOException | SecurityException exception) {
             if (temporary != null) {
@@ -138,7 +158,7 @@ public final class DataStore implements AutoCloseable {
                     exception.addSuppressed(cleanupFailure);
                 }
             }
-            LOGGER.log(System.Logger.Level.WARNING, "Could not save the account store", exception);
+            LOGGER.log(System.Logger.Level.WARNING, "Could not save " + file.getFileName(), exception);
             return false;
         }
     }

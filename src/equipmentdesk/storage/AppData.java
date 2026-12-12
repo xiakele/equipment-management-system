@@ -1,17 +1,24 @@
 package equipmentdesk.storage;
 
+import equipmentdesk.domain.Accessory;
 import equipmentdesk.domain.Account;
 import equipmentdesk.domain.Borrower;
 import equipmentdesk.domain.CheckoutRequest;
+import equipmentdesk.domain.Device;
 import equipmentdesk.domain.EquipmentModel;
 import equipmentdesk.domain.Item;
+import equipmentdesk.domain.ItemStatus;
 import equipmentdesk.domain.Loan;
+import equipmentdesk.domain.LoanStatus;
 import equipmentdesk.domain.RequestStatus;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class AppData {
     private final List<Account> accounts = new ArrayList<>();
@@ -22,23 +29,47 @@ public class AppData {
     private final Map<String, AccountCredential> credentials = new HashMap<>();
 
     public List<EquipmentModel> findEquipmentByName(String keyword) {
-        // TODO
-        return List.of();
+        String query = keyword.strip().toLowerCase(Locale.ROOT);
+        return models.stream().filter(model -> model.getName().toLowerCase(Locale.ROOT).contains(query)).toList();
+    }
+
+    public List<EquipmentModel> getModels() {
+        return List.copyOf(models);
+    }
+
+    public List<Item> getItems() {
+        return List.copyOf(items);
+    }
+
+    public Set<Accessory> bundledAccessoriesExcept(Device excluded) {
+        Set<Accessory> bundled = new HashSet<>();
+        for (Item item : items) {
+            if (item instanceof Device device && device != excluded) {
+                bundled.addAll(device.getAccessories());
+            }
+        }
+        return bundled;
     }
 
     public List<Item> findAvailableUnits(EquipmentModel model) {
-        // TODO
-        return List.of();
+        Set<Accessory> bundled = bundledAccessoriesExcept(null);
+        return items.stream().filter(item -> item.getModel() == model && item.getStatus() == ItemStatus.AVAILABLE
+                && !bundled.contains(item)).toList();
     }
 
     public int countAvailableUnits(EquipmentModel model) {
-        // TODO
-        return 0;
+        return findAvailableUnits(model).size();
     }
 
     public Item findItemByAssetId(String assetId) {
-        // TODO
-        return null;
+        return items.stream().filter(item -> item.getAssetId().equalsIgnoreCase(assetId)).findFirst().orElse(null);
+    }
+
+    public boolean isInUse(Item item) {
+        return item.getStatus() == ItemStatus.RESERVED || item.getStatus() == ItemStatus.CHECKED_OUT
+                || requests.stream().anyMatch(request -> request.getAssignedUnit() == item
+                    && (request.getStatus() == RequestStatus.PENDING || request.getStatus() == RequestStatus.APPROVED))
+                || loans.stream().anyMatch(loan -> loan.getStatus() != LoanStatus.CLOSED && loan.getItems().contains(item));
     }
 
     public int countBorrowingSlots(Borrower borrower) {

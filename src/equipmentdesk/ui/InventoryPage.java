@@ -95,6 +95,7 @@ final class InventoryPage extends PageLayout {
         history.addActionListener(event -> window.openLoanHistory(item.getAssetId()));
         if (item instanceof Device device) {
             JButton editBundle = Theme.primaryButton("Edit accessory bundle");
+            editBundle.setEnabled(!flowControlled);
             editBundle.addActionListener(event -> showEditBundle(device));
             detail.actions(editBundle, updateStatus, history);
         } else {
@@ -149,6 +150,13 @@ final class InventoryPage extends PageLayout {
                 box.setFont(Theme.body());
                 box.setOpaque(false);
                 box.setSelected(device.getAccessories().contains(accessory));
+                boolean assignedElsewhere = items.stream().anyMatch(unit -> unit instanceof Device other
+                        && other != device && other.getAccessories().contains(accessory));
+                if (assignedElsewhere || accessory.getStatus() == ItemStatus.RESERVED
+                        || accessory.getStatus() == ItemStatus.CHECKED_OUT) {
+                    box.setEnabled(false);
+                    box.setText(box.getText() + (assignedElsewhere ? " (in another bundle)" : " (in use)"));
+                }
                 choices.put(box, accessory);
                 list.add(box);
             }
