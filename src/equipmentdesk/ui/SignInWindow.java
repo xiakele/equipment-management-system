@@ -1,49 +1,76 @@
 package equipmentdesk.ui;
 
 import equipmentdesk.controller.AuthenticationController;
+import equipmentdesk.controller.AuthenticationController.SetupResult;
 import equipmentdesk.domain.Session;
 
 import javax.swing.*;
 import java.awt.*;
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.Consumer;
 
 public class SignInWindow extends JFrame {
     private static final int TEXT_WIDTH = 346;
+    private static final String PASSWORD_LENGTH = "Use " + AuthenticationController.MIN_PASSWORD_LENGTH + " to "
+            + AuthenticationController.MAX_PASSWORD_LENGTH + " characters for your password.";
 
     private final AuthenticationController authenticationController;
     private final Consumer<Session> onSignedIn;
     private final JPanel formArea = new JPanel(new GridBagLayout());
     private final JComponent signInForm;
     private final JComponent setupForm;
+    private final JComponent initialStaffForm;
+    private boolean busy;
 
     private final JTextField netIdField = Theme.textField();
     private final JPasswordField passwordField = Theme.passwordField();
     private final NoteBox signInMessage = new NoteBox("", Badge.Tone.NEGATIVE, TEXT_WIDTH);
     private final JButton signInButton = Theme.primaryButton("Sign in");
+    private final JButton showSetupButton = Theme.secondaryButton("Set up password");
 
     private final JTextField setupNetIdField = Theme.textField();
-    private final JTextField setupCodeField = Theme.textField();
+    private final JPasswordField setupCodeField = Theme.passwordField();
     private final JPasswordField newPasswordField = Theme.passwordField();
     private final JPasswordField confirmationField = Theme.passwordField();
     private final NoteBox setupMessage = new NoteBox("", Badge.Tone.NEGATIVE, TEXT_WIDTH);
     private final JButton setPasswordButton = Theme.primaryButton("Set password");
+    private final JButton backButton = Theme.secondaryButton("Back to sign in");
+
+    private final JTextField initialNetIdField = Theme.textField();
+    private final JTextField initialNameField = Theme.textField();
+    private final JPasswordField initialPasswordField = Theme.passwordField();
+    private final JPasswordField initialConfirmationField = Theme.passwordField();
+    private final NoteBox initialMessage = new NoteBox("", Badge.Tone.NEGATIVE, TEXT_WIDTH);
+    private final JButton initialStaffButton = Theme.primaryButton("Create Staff account");
 
     public SignInWindow(AuthenticationController authenticationController, Consumer<Session> onSignedIn) {
         super("Equipment Desk");
         this.authenticationController = authenticationController;
         this.onSignedIn = onSignedIn;
 
+        signInForm = signInForm();
+        setupForm = setupForm();
+        initialStaffForm = initialStaffForm();
+
         netIdField.setFont(Theme.mono(13f));
         setupNetIdField.setFont(Theme.mono(13f));
         setupCodeField.setFont(Theme.mono(13f));
-        signInButton.addActionListener(event ->
-                submitCredentials(netIdField.getText().trim(), new String(passwordField.getPassword())));
-        setPasswordButton.addActionListener(event -> submitSetup(setupNetIdField.getText().trim(),
-                setupCodeField.getText().trim(), new String(newPasswordField.getPassword()),
-                new String(confirmationField.getPassword())));
-
-        signInForm = signInForm();
-        setupForm = setupForm();
+        initialNetIdField.setFont(Theme.mono(13f));
+        signInButton.addActionListener(event -> submitCredentials());
+        showSetupButton.addActionListener(event -> {
+            passwordField.setText("");
+            setupNetIdField.setText(netIdField.getText());
+            showForm(setupForm, setPasswordButton);
+            setupNetIdField.requestFocusInWindow();
+        });
+        setPasswordButton.addActionListener(event -> submitSetup());
+        backButton.addActionListener(event -> {
+            clearSetupFields();
+            showForm(signInForm, signInButton);
+            netIdField.requestFocusInWindow();
+        });
+        initialStaffButton.addActionListener(event -> submitInitialStaff());
 
         JPanel brandPanel = new JPanel(new GridBagLayout());
         brandPanel.setBackground(Theme.NAV_BACKGROUND);
@@ -56,33 +83,135 @@ public class SignInWindow extends JFrame {
         content.add(brandPanel, BorderLayout.WEST);
         content.add(formArea, BorderLayout.CENTER);
         Theme.setUpWindow(this, content);
-        showForm(signInForm);
+        if (authenticationController.needsInitialStaff()) {
+            showForm(initialStaffForm, initialStaffButton);
+        } else {
+            showForm(signInForm, signInButton);
+        }
     }
 
-    public void submitCredentials(String netId, String password) {
-        Session session = authenticationController.signIn(netId, password);
-        if (session == null) {
-            showMessage(signInMessage, "Sign-in failed. Check your NetID and password, or ask the equipment desk"
-                    + " to confirm that your account is active.", Badge.Tone.NEGATIVE);
+    private void submitCredentials() {
+        if (busy) {
             return;
         }
-        dispose();
-        onSignedIn.accept(session);
+        String netId = netIdField.getText();
+        char[] password = takePassword(passwordField);
+        setBusy(true);
+        SwingTask.start(() -> authenticationController.signIn(netId, password), session -> {
+            setBusy(false);
+            if (session == null) {
+                showMessage(signInMessage, "Sign-in failed. Check your NetID and password, or ask the equipment desk"
+                        + " to confirm that your account is active.", Badge.Tone.NEGATIVE);
+                passwordField.requestFocusInWindow();
+            } else {
+                dispose();
+                onSignedIn.accept(session);
+            }
+        }, () -> showOperationFailure(signInMessage, "Sign-in is unavailable. Try again."));
     }
 
-    public void submitSetup(String netId, String code, String password, String confirmation) {
-        if (!password.equals(confirmation)) {
-            showMessage(setupMessage, "Passwords do not match.", Badge.Tone.NEGATIVE);
+    private void submitSetup() {
+        if (busy) {
             return;
         }
-        if (!authenticationController.setUpPassword(netId, code, password)) {
-            showMessage(setupMessage, "Setup code is invalid or has already been used.", Badge.Tone.NEGATIVE);
+        char[] password = confirmedPassword(newPasswordField, confirmationField, setupMessage);
+        if (password == null) {
             return;
         }
-        netIdField.setText(netId);
-        passwordField.setText("");
-        showForm(signInForm);
-        showMessage(signInMessage, "Password set. Sign in with your new password.", Badge.Tone.POSITIVE);
+        String netId = setupNetIdField.getText();
+        char[] code = setupCodeField.getPassword();
+        setBusy(true);
+        SwingTask.start(() -> authenticationController.setUpPassword(netId, code, password), result -> {
+            setBusy(false);
+            if (result == SetupResult.SUCCESS) {
+                clearSetupFields();
+                returnToSignIn(netId, "Password set. Sign in with your new password.");
+            } else {
+                showMessage(setupMessage, setupError(result), Badge.Tone.NEGATIVE);
+            }
+        }, () -> showOperationFailure(setupMessage, "Password setup is unavailable. Try again."));
+    }
+
+    private void submitInitialStaff() {
+        if (busy) {
+            return;
+        }
+        char[] password = confirmedPassword(initialPasswordField, initialConfirmationField, initialMessage);
+        if (password == null) {
+            return;
+        }
+        String netId = initialNetIdField.getText();
+        String name = initialNameField.getText();
+        setBusy(true);
+        SwingTask.start(() -> authenticationController.createInitialStaff(netId, name, password), result -> {
+            setBusy(false);
+            if (result == SetupResult.SUCCESS) {
+                returnToSignIn(netId, "Staff account created. Sign in to continue.");
+            } else {
+                showMessage(initialMessage, setupError(result), Badge.Tone.NEGATIVE);
+            }
+        }, () -> showOperationFailure(initialMessage, "Staff setup is unavailable. Try again."));
+    }
+
+    private void returnToSignIn(String netId, String message) {
+        netIdField.setText(netId.strip());
+        showForm(signInForm, signInButton);
+        showMessage(signInMessage, message, Badge.Tone.POSITIVE);
+        passwordField.requestFocusInWindow();
+    }
+
+    private static String setupError(SetupResult result) {
+        return switch (result) {
+            case INVALID_SETUP -> "Password setup is unavailable. Check your NetID and setup code.";
+            case INVALID_DETAILS -> "Enter a full name and a NetID that contains only letters and numbers.";
+            case INVALID_PASSWORD -> PASSWORD_LENGTH;
+            case SAVE_FAILED -> "The account changes could not be saved. Try again.";
+            case SUCCESS -> throw new IllegalArgumentException("Expected a setup failure");
+        };
+    }
+
+    private char[] confirmedPassword(JPasswordField field, JPasswordField confirmationField, NoteBox message) {
+        char[] password = takePassword(field);
+        char[] confirmation = takePassword(confirmationField);
+        boolean matches = Arrays.equals(password, confirmation);
+        Arrays.fill(confirmation, '\0');
+        if (matches) {
+            return password;
+        }
+        Arrays.fill(password, '\0');
+        showMessage(message, "Passwords do not match.", Badge.Tone.NEGATIVE);
+        field.requestFocusInWindow();
+        return null;
+    }
+
+    private static char[] takePassword(JPasswordField field) {
+        // Clear the field as soon as the operation takes ownership of the password buffer.
+        char[] value = field.getPassword();
+        field.setText("");
+        return value;
+    }
+
+    private void clearSetupFields() {
+        setupCodeField.setText("");
+        newPasswordField.setText("");
+        confirmationField.setText("");
+    }
+
+    private void setBusy(boolean busy) {
+        this.busy = busy;
+        for (JButton button : List.of(signInButton, showSetupButton, setPasswordButton, backButton, initialStaffButton)) {
+            button.setEnabled(!busy);
+        }
+        for (JTextField field : List.of(netIdField, passwordField, setupNetIdField, setupCodeField, newPasswordField,
+                confirmationField, initialNetIdField, initialNameField, initialPasswordField, initialConfirmationField)) {
+            field.setEditable(!busy);
+        }
+        setDefaultCloseOperation(busy ? WindowConstants.DO_NOTHING_ON_CLOSE : WindowConstants.EXIT_ON_CLOSE);
+    }
+
+    private void showOperationFailure(NoteBox box, String message) {
+        setBusy(false);
+        showMessage(box, message, Badge.Tone.NEGATIVE);
     }
 
     private JComponent signInForm() {
@@ -91,9 +220,9 @@ public class SignInWindow extends JFrame {
         addField(form, "Password", passwordField);
         form.add(Theme.fullWidth(signInMessage));
         form.add(Box.createVerticalStrut(10));
-        JButton setUp = Theme.secondaryButton("Set up password");
-        setUp.addActionListener(event -> showForm(setupForm));
-        addButtons(form, signInButton, setUp);
+        addButton(form, signInButton);
+        form.add(Box.createVerticalStrut(8));
+        addButton(form, showSetupButton);
         return form;
     }
 
@@ -105,20 +234,33 @@ public class SignInWindow extends JFrame {
         addField(form, "Confirm password", confirmationField);
         form.add(Theme.fullWidth(setupMessage));
         form.add(Box.createVerticalStrut(10));
-        JButton back = Theme.secondaryButton("Back to sign in");
-        back.addActionListener(event -> showForm(signInForm));
-        addButtons(form, setPasswordButton, back);
+        addButton(form, setPasswordButton);
+        form.add(Box.createVerticalStrut(8));
+        addButton(form, backButton);
         return form;
     }
 
-    private void showForm(JComponent form) {
+    private JComponent initialStaffForm() {
+        JPanel form = formCard("Create the first Staff account");
+        addField(form, "NetID", initialNetIdField);
+        addField(form, "Full name", initialNameField);
+        addField(form, "Password", initialPasswordField);
+        addField(form, "Confirm password", initialConfirmationField);
+        form.add(Theme.fullWidth(initialMessage));
+        form.add(Box.createVerticalStrut(10));
+        addButton(form, initialStaffButton);
+        return form;
+    }
+
+    private void showForm(JComponent form, JButton defaultButton) {
         signInMessage.setVisible(false);
         setupMessage.setVisible(false);
+        initialMessage.setVisible(false);
         formArea.removeAll();
         formArea.add(form);
         formArea.revalidate();
         formArea.repaint();
-        getRootPane().setDefaultButton(form == signInForm ? signInButton : setPasswordButton);
+        getRootPane().setDefaultButton(defaultButton);
     }
 
     private void showMessage(NoteBox box, String text, Badge.Tone tone) {
@@ -144,11 +286,8 @@ public class SignInWindow extends JFrame {
         form.add(Box.createVerticalStrut(16));
     }
 
-    private static void addButtons(JPanel form, JButton primary, JButton secondary) {
-        primary.setHorizontalAlignment(SwingConstants.LEFT);
-        secondary.setHorizontalAlignment(SwingConstants.LEFT);
-        form.add(Theme.fullWidth(primary));
-        form.add(Box.createVerticalStrut(8));
-        form.add(Theme.fullWidth(secondary));
+    private static void addButton(JPanel form, JButton button) {
+        button.setHorizontalAlignment(SwingConstants.LEFT);
+        form.add(Theme.fullWidth(button));
     }
 }

@@ -15,6 +15,8 @@ import equipmentdesk.ui.SignInWindow;
 import equipmentdesk.ui.Theme;
 
 import javax.swing.*;
+import java.io.IOException;
+import java.nio.file.Path;
 
 public final class Main {
     private final AuthenticationController authenticationController;
@@ -28,14 +30,27 @@ public final class Main {
         itemController = new ItemController(appData, dataStore);
         requestController = new RequestController(appData, dataStore);
         loanController = new LoanController(appData, dataStore);
-        accountController = new AccountController(appData, dataStore);
+        accountController = new AccountController(appData, dataStore, authenticationController);
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            Theme.install();
-            new Main(new AppData(), new DataStore()).showSignIn();
-        });
+        try {
+            Path directory = Path.of(System.getProperty("user.home"), ".equipmentdesk");
+            // Hold the store lock for the process lifetime, including time spent at sign-in.
+            DataStore dataStore = new DataStore(directory);
+            Main app = new Main(dataStore.load(), dataStore);
+            SwingUtilities.invokeLater(() -> {
+                Theme.install();
+                app.showSignIn();
+            });
+        } catch (IOException | SecurityException exception) {
+            SwingUtilities.invokeLater(() -> {
+                Theme.install();
+                JOptionPane.showMessageDialog(null, "Equipment Desk could not open the account store.\n"
+                        + exception.getMessage(), "Equipment Desk", JOptionPane.ERROR_MESSAGE);
+                System.exit(1);
+            });
+        }
     }
 
     private void showSignIn() {

@@ -31,6 +31,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public class AdminWindow extends JFrame {
     private static final String REQUESTS = "Checkout requests";
@@ -39,6 +41,7 @@ public class AdminWindow extends JFrame {
     private static final String ACCOUNTS = "Accounts";
 
     private final Admin admin;
+    private final Session session;
     private final ItemController itemController;
     private final RequestController requestController;
     private final LoanController loanController;
@@ -53,11 +56,13 @@ public class AdminWindow extends JFrame {
     private final ExaminationPage examinationPage = new ExaminationPage(this);
     private final InventoryPage inventoryPage = new InventoryPage(this);
     private final AccountsPage accountsPage;
+    private boolean savingAccount;
 
     public AdminWindow(Session session, ItemController itemController, RequestController requestController,
                        LoanController loanController, AccountController accountController,
                        AuthenticationController authenticationController, Runnable onSignOut) {
         super("Equipment Desk");
+        this.session = session;
         this.admin = (Admin) session.getAccount();
         this.itemController = itemController;
         this.requestController = requestController;
@@ -218,33 +223,67 @@ public class AdminWindow extends JFrame {
     }
 
     public void openAccounts() {
+        if (savingAccount || !admin.hasPermission(Permission.MANAGE_ACCOUNTS)) {
+            return;
+        }
         accountsPage.clearNotice();
-        accountsPage.setAccounts(accountController.getAccounts());
+        accountsPage.setAccounts(accountController.getAccounts(session));
         showPage(ACCOUNTS);
     }
 
     public void addAccount(AccountType type, String netId, String name) {
-        AccountCreationResult result = accountController.createAccount(type, netId, name);
-        openAccounts();
-        if (result == null || !result.success()) {
-            accountsPage.showNotice("NetID " + netId + " is already in use, or the account could not be saved.",
-                    Badge.Tone.NEGATIVE);
-            return;
-        }
-        accountsPage.showNotice("Account added for " + name + ".", Badge.Tone.POSITIVE);
-        accountsPage.showSetupCode(name, result.setupCode());
+        runAccountChange(() -> accountController.createAccount(session, type, netId, name), result -> {
+            if (result.status() == AccountCreationResult.Status.CREATED) {
+                accountsPage.showNotice("Account added for " + name.strip() + ".", Badge.Tone.POSITIVE);
+                accountsPage.showSetupCode(name.strip(), result.setupCode());
+                return;
+            }
+            String message = switch (result.status()) {
+                case INVALID_DETAILS -> "Enter a full name and a NetID that contains only letters and numbers.";
+                case DUPLICATE_NET_ID -> "That NetID is already in use.";
+                case FORBIDDEN -> "Your session does not allow account management.";
+                case SAVE_FAILED -> "The account could not be saved. Try again.";
+                case CREATED -> throw new IllegalStateException("Expected an account creation failure");
+            };
+            accountsPage.showNotice(message, Badge.Tone.NEGATIVE);
+        });
     }
 
     public void deactivate(Account account) {
-        boolean saved = accountController.deactivateAccount(account);
-        openAccounts();
-        accountsPage.showNotice(saved
+        runAccountChange(() -> accountController.deactivateAccount(session, account), saved -> accountsPage.showNotice(saved
                 ? account.getName() + " deactivated. Requests and loans stay on file."
-                : "The account could not be deactivated. Nothing changed.",
-                saved ? Badge.Tone.INFO : Badge.Tone.NEGATIVE);
+                : "The account could not be deactivated.", saved ? Badge.Tone.INFO : Badge.Tone.NEGATIVE));
+    }
+
+    private <T> void runAccountChange(Supplier<T> work, Consumer<T> onSuccess) {
+        if (savingAccount || !admin.hasPermission(Permission.MANAGE_ACCOUNTS)) {
+            return;
+        }
+        // Keep the workspace open so a successful creation can deliver its one-time code.
+        savingAccount = true;
+        setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        accountsPage.setSaving(true);
+        accountsPage.showNotice("Saving account changes…", Badge.Tone.INFO);
+        SwingTask.start(work, result -> {
+            finishAccountChange();
+            onSuccess.accept(result);
+        }, () -> {
+            finishAccountChange();
+            accountsPage.showNotice("The account change could not be completed. Try again.", Badge.Tone.NEGATIVE);
+        });
+    }
+
+    private void finishAccountChange() {
+        savingAccount = false;
+        setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+        accountsPage.setSaving(false);
+        accountsPage.setAccounts(accountController.getAccounts(session));
     }
 
     public void signOut() {
+        if (savingAccount) {
+            return;
+        }
         authenticationController.signOut();
         dispose();
         onSignOut.run();

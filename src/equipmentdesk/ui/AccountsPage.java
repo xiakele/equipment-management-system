@@ -12,15 +12,16 @@ final class AccountsPage extends PageLayout {
     private final AdminWindow window;
     private final Account currentAccount;
     private final JTextField searchField = Theme.searchField("Search by name or NetID");
+    private final JButton addAccount = Theme.primaryButton("Add account");
     private final RecordTable<Account> directory = new RecordTable<>("Directory", "account", "accounts");
     private final DetailCard detail = new DetailCard();
     private List<Account> accounts = List.of();
+    private boolean saving;
 
     AccountsPage(AdminWindow window, Account currentAccount) {
         super("Accounts");
         this.window = window;
         this.currentAccount = currentAccount;
-        JButton addAccount = Theme.primaryButton("Add account");
         addAccount.addActionListener(event -> showAddAccount());
         addHeaderAction(addAccount);
         Theme.onTextChange(searchField, this::applySearch);
@@ -41,11 +42,17 @@ final class AccountsPage extends PageLayout {
         applySearch();
     }
 
+    void setSaving(boolean saving) {
+        // Keep create and deactivate unavailable while a directory change is being committed.
+        this.saving = saving;
+        addAccount.setEnabled(!saving);
+        showDetail(directory.getSelected());
+    }
+
     void showSetupCode(String name, String setupCode) {
         FormDialog dialog = new FormDialog(window, "Account added", "Done");
         dialog.hideCancel();
-        dialog.addReadOnly("Setup code", Theme.text(setupCode == null ? "—" : setupCode, Theme.mono(22f),
-                Theme.PRIMARY));
+        dialog.addReadOnly("Setup code", Theme.text(setupCode, Theme.mono(22f), Theme.PRIMARY));
         dialog.addNote("Share this code directly with " + name + ". It is shown once and can't be recovered.",
                 Badge.Tone.PENDING);
         dialog.open();
@@ -74,7 +81,7 @@ final class AccountsPage extends PageLayout {
             detail.note("You're signed in with this account.", Badge.Tone.MUTED);
         }
         JButton deactivate = Theme.destructiveButton("Deactivate account");
-        deactivate.setEnabled(account.isActive() && account != currentAccount);
+        deactivate.setEnabled(!saving && account.isActive() && account != currentAccount);
         deactivate.addActionListener(event -> confirmDeactivation(account));
         detail.actions(deactivate);
         detail.done();
@@ -89,11 +96,11 @@ final class AccountsPage extends PageLayout {
         JTextField name = dialog.addField("Full name", Theme.textField());
         dialog.addNote("The email address is derived from the NetID. A one-time setup code is shown after"
                 + " the account is created.", Badge.Tone.INFO);
-        dialog.setValidator(() -> netId.getText().isBlank() || name.getText().isBlank()
-                ? "Enter a NetID and a full name."
+        dialog.setValidator(() -> Account.normalizeNetId(netId.getText()) == null || name.getText().isBlank()
+                ? "Enter a full name and a NetID that contains only letters and numbers."
                 : null);
         if (dialog.open()) {
-            window.addAccount((AccountType) type.getSelectedItem(), netId.getText().trim(), name.getText().trim());
+            window.addAccount((AccountType) type.getSelectedItem(), netId.getText(), name.getText());
         }
     }
 

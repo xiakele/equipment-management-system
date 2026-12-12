@@ -72,8 +72,12 @@ public class AppData {
     }
 
     public Account findAccount(String netId) {
-        // TODO
-        return null;
+        return accounts.stream().filter(account -> account.getNetId().equals(netId)).findFirst().orElse(null);
+    }
+
+    public List<Account> getAccounts() {
+        // Keep the same Account objects while giving callers a stable list of directory entries.
+        return List.copyOf(accounts);
     }
 
     public String nextRequestId() {
@@ -107,8 +111,7 @@ public class AppData {
     }
 
     public AccountCredential findCredential(String netId) {
-        // TODO
-        return null;
+        return credentials.get(netId);
     }
 
     public void setCredential(String netId, AccountCredential credential) {
