@@ -1,12 +1,17 @@
 package equipmentdesk.storage;
 
 import equipmentdesk.domain.Accessory;
+import equipmentdesk.domain.Borrower;
+import equipmentdesk.domain.CheckoutRequest;
 import equipmentdesk.domain.Device;
 import equipmentdesk.domain.EquipmentModel;
 import equipmentdesk.domain.Item;
 import equipmentdesk.domain.ItemStatus;
 import equipmentdesk.domain.ItemType;
+import equipmentdesk.domain.RequestStatus;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,11 +28,15 @@ public final class InventorySnapshot {
     private final List<EquipmentModel> models;
     private final Map<Item, ItemStatus> items = new LinkedHashMap<>();
     private final Map<Device, Set<Accessory>> bundles = new HashMap<>();
+    private final Map<CheckoutRequest, RequestStatus> requests = new LinkedHashMap<>();
 
     public InventorySnapshot(AppData data) {
         models = new ArrayList<>(data.getModels());
         for (Item item : data.getItems()) {
             putItem(item, item.getStatus());
+        }
+        for (CheckoutRequest request : data.getRequests()) {
+            putRequest(request, request.getStatus());
         }
     }
 
@@ -41,6 +50,10 @@ public final class InventorySnapshot {
 
     public void setAccessories(Device device, Set<Accessory> accessories) {
         bundles.put(device, new LinkedHashSet<>(accessories));
+    }
+
+    public void putRequest(CheckoutRequest request, RequestStatus status) {
+        requests.put(request, status);
     }
 
     Properties encode() {
@@ -69,6 +82,17 @@ public final class InventorySnapshot {
                 }
                 p.setProperty(key + "accessory.count", Integer.toString(count));
             }
+        }
+        p.setProperty("request.count", Integer.toString(requests.size()));
+        index = 0;
+        for (var entry : requests.entrySet()) {
+            String key = "request." + index++ + ".";
+            CheckoutRequest request = entry.getKey();
+            p.setProperty(key + "id", request.getRequestId());
+            p.setProperty(key + "borrower", request.getBorrower().getNetId());
+            p.setProperty(key + "unit", request.getAssignedUnit().getAssetId());
+            p.setProperty(key + "date", request.getSubmittedOn().toString());
+            p.setProperty(key + "status", entry.getValue().name());
         }
         return p;
     }
@@ -131,8 +155,51 @@ public final class InventorySnapshot {
                 item.setStatus(status);
             }
         }
+        // The initial inventory-only format had no request section.
+        p.putIfAbsent("request.count", "0");
+        restoreRequests(data, p, byId, assigned);
         if (!new InventorySnapshot(data).encode().equals(p)) {
             throw new IllegalArgumentException("Inconsistent inventory fields");
+        }
+    }
+
+    private static void restoreRequests(AppData data, Properties p, Map<String, Item> byId, Set<Accessory> bundled) {
+        Set<String> ids = new HashSet<>();
+        Set<Item> reserved = new HashSet<>();
+        int requestCount = count(p, "request.count");
+        for (int i = 0; i < requestCount; i++) {
+            String key = "request." + i + ".";
+            String id = required(p, key + "id");
+            Item unit = byId.get(required(p, key + "unit"));
+            if (!ids.add(id) || unit == null
+                    || !(data.findAccount(required(p, key + "borrower")) instanceof Borrower borrower)) {
+                throw new IllegalArgumentException("Invalid request ID, borrower or assigned unit");
+            }
+            LocalDate date;
+            try {
+                date = LocalDate.parse(required(p, key + "date"));
+            } catch (DateTimeParseException invalid) {
+                throw new IllegalArgumentException("Invalid request date", invalid);
+            }
+            CheckoutRequest request = new CheckoutRequest(id, borrower, unit.getModel(), unit, date);
+            RequestStatus status = RequestStatus.valueOf(required(p, key + "status"));
+            switch (status) {
+                case PENDING -> { }
+                case APPROVED -> request.approve();
+                case REJECTED -> request.reject();
+                case FULFILLED -> {
+                    request.approve();
+                    request.markFulfilled();
+                }
+            }
+            if (request.isOpen() && (unit.getStatus() != ItemStatus.RESERVED || bundled.contains(unit)
+                    || !reserved.add(unit))) {
+                throw new IllegalArgumentException("Invalid or duplicate reservation");
+            }
+            data.addRequest(request);
+        }
+        if (byId.values().stream().anyMatch(item -> item.getStatus() == ItemStatus.RESERVED && !reserved.contains(item))) {
+            throw new IllegalArgumentException("Reservation has no open request");
         }
     }
 

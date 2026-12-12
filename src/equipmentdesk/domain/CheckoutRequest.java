@@ -50,6 +50,10 @@ public class CheckoutRequest {
         return status;
     }
 
+    public boolean isOpen() {
+        return status == RequestStatus.PENDING || status == RequestStatus.APPROVED;
+    }
+
     public void approve() {
         transition(RequestStatus.PENDING, RequestStatus.APPROVED);
     }

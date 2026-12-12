@@ -101,13 +101,13 @@ public class AdminWindow extends JFrame {
 
     public void openRequestQueue() {
         requestQueuePage.clearNotice();
-        requestQueuePage.setRequests(requestController.getOpenRequests());
+        requestQueuePage.setRequests(requestController.getOpenRequests(session));
         showPage(REQUESTS);
     }
 
     public void review(CheckoutRequest request, boolean approve) {
         String unit = Labels.assetId(request.getAssignedUnit());
-        boolean saved = requestController.reviewRequest(request, approve);
+        boolean saved = requestController.reviewRequest(session, request, approve);
         openRequestQueue();
         if (!saved) {
             requestQueuePage.showNotice("The review could not be saved. The request is unchanged.",

@@ -4,12 +4,16 @@ import equipmentdesk.controller.AccountController;
 import equipmentdesk.controller.AuthenticationController;
 import equipmentdesk.controller.AuthenticationController.SetupResult;
 import equipmentdesk.controller.ItemController;
+import equipmentdesk.controller.RequestController;
 import equipmentdesk.domain.Accessory;
 import equipmentdesk.domain.AccountType;
+import equipmentdesk.domain.CheckoutRequest;
 import equipmentdesk.domain.Device;
 import equipmentdesk.domain.EquipmentModel;
 import equipmentdesk.domain.ItemStatus;
 import equipmentdesk.domain.ItemType;
+import equipmentdesk.domain.Loan;
+import equipmentdesk.domain.RequestStatus;
 import equipmentdesk.domain.Session;
 import equipmentdesk.storage.AppData;
 import equipmentdesk.storage.DataStore;
@@ -17,8 +21,12 @@ import equipmentdesk.storage.DataStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 
 public final class InventoryTest {
     private static final String PASSWORD = "Temporary test password";
@@ -26,12 +34,14 @@ public final class InventoryTest {
     private final AuthenticationController auth;
     private final AccountController accounts;
     private final ItemController items;
+    private final RequestController requests;
 
     private InventoryTest(DataStore store) throws IOException {
         data = store.load();
         auth = new AuthenticationController(data, store);
         accounts = new AccountController(data, store, auth);
         items = new ItemController(data, store, auth);
+        requests = new RequestController(data, store, auth);
     }
 
     public static void main(String[] args) throws Exception {
@@ -42,7 +52,12 @@ public final class InventoryTest {
                 new InventoryTest(store).createInventory(file);
             }
             try (DataStore store = new DataStore(directory)) {
-                new InventoryTest(store).verifyInventory();
+                InventoryTest test = new InventoryTest(store);
+                test.verifyInventory();
+                test.submitAndReview(file);
+            }
+            try (DataStore store = new DataStore(directory)) {
+                new InventoryTest(store).verifyRequests();
             }
             Files.writeString(file, "version=1\nmodel.count=4\n");
             try (DataStore store = new DataStore(directory)) {
@@ -78,6 +93,7 @@ public final class InventoryTest {
         Session staff = login("staff");
         createAccount(staff, AccountType.STUDENT, "student");
         createAccount(staff, AccountType.STUDENT_WORKER, "worker");
+        createAccount(staff, AccountType.TA, "ta");
         check(!items.addEquipmentModel(new Session(staff.getAccount()), ItemType.DEVICE, "Camera", "Photo"),
                 "Forged session rejected");
         check(items.addEquipmentModel(staff, ItemType.DEVICE, " Camera ", "Photo"), "Add camera model");
@@ -124,6 +140,110 @@ public final class InventoryTest {
         check(items.getInventory(student).isEmpty(), "Borrower cannot read raw inventory");
         check(!items.updateStatus(student, camera, ItemStatus.DAMAGED), "Borrower cannot change inventory");
         check(items.getInventory(login("staff")).size() == 3, "Staff inventory after restart");
+    }
+
+    private void submitAndReview(Path file) throws Exception {
+        Session student = login("student");
+        Device camera = (Device) data.findItemByAssetId("C1");
+        EquipmentModel model = camera.getModel();
+        check(requests.submitRequest(student, data.findItemByAssetId("B1").getModel()) == null,
+                "A bundled battery cannot be requested separately");
+        check(requests.submitRequest(new Session(student.getAccount()), model) == null, "Reject forged borrower");
+        blockSave(file, () -> {
+            check(requests.submitRequest(student, model) == null, "Submission reports write failure");
+            check(camera.getStatus() == ItemStatus.AVAILABLE && requests.getRequestsByBorrower(student).isEmpty(),
+                    "Failed reservation leaves both objects unchanged");
+        });
+
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            var first = workers.submit(() -> {
+                start.await();
+                return requests.submitRequest(student, model);
+            });
+            var second = workers.submit(() -> {
+                start.await();
+                return requests.submitRequest(student, model);
+            });
+            start.countDown();
+            check((first.get() == null) != (second.get() == null), "Only one submission can claim the last camera");
+        } finally {
+            workers.shutdownNow();
+        }
+        CheckoutRequest pending = requests.getRequestsByBorrower(student).get(0);
+        check(requests.getBorrowingSlots(student) == 1 && pending.getAssignedUnit() == camera
+                && camera.getStatus() == ItemStatus.RESERVED, "Reservation consumes a slot");
+        check(requests.getOpenRequests(student).isEmpty() && !requests.reviewRequest(student, pending, true),
+                "Borrower cannot access the counter");
+        Session worker = login("worker");
+        check(requests.getRequestsByBorrower(student).isEmpty(), "Stale borrower session rejected");
+        check(requests.getOpenRequests(worker).equals(List.of(pending)), "Worker can see pending requests");
+        CheckoutRequest fake = new CheckoutRequest(pending.getRequestId(), pending.getBorrower(), model, camera,
+                pending.getSubmittedOn());
+        check(!requests.reviewRequest(worker, fake, true), "Cannot review a detached copy");
+        blockSave(file, () -> {
+            check(!requests.reviewRequest(worker, pending, false), "Review reports write failure");
+            check(pending.getStatus() == RequestStatus.PENDING && camera.getStatus() == ItemStatus.RESERVED,
+                    "Failed rejection preserves the reservation");
+        });
+        check(requests.reviewRequest(worker, pending, false), "Worker rejects pending request");
+        check(camera.getStatus() == ItemStatus.AVAILABLE && data.countBorrowingSlots(pending.getBorrower()) == 0,
+                "Rejection releases unit and slot");
+        check(requests.getOpenRequests(worker).isEmpty(), "Rejected request left queue");
+        Session borrower = login("student");
+        check(requests.submitRequest(borrower, model) != null, "Request released unit again");
+        CheckoutRequest retry = requests.getRequestsByBorrower(borrower).get(1);
+        Session staff = login("staff");
+        check(!items.updateStatus(staff, camera, ItemStatus.MISSING)
+                && !items.setDeviceAccessories(staff, camera, Set.of()), "Reservation protects unit and bundle");
+        check(requests.reviewRequest(staff, retry, true), "Staff approves");
+        check(!requests.reviewRequest(staff, retry, false) && camera.getStatus() == ItemStatus.RESERVED,
+                "Approved request keeps its unit and cannot be rejected");
+        check(items.registerUnit(staff, model, "C3") && items.registerUnit(staff, model, "C4"),
+                "Add stock while reservation exists");
+        Session again = login("student");
+        check(requests.submitRequest(again, model) != null && requests.getBorrowingSlots(again) == 2,
+                "Approved and pending requests use two slots");
+        check(requests.submitRequest(again, model) == null && items.getAvailability(again, model).availableCount() == 1,
+                "Student limit applies despite remaining stock");
+    }
+
+    private void verifyRequests() {
+        Session staff = login("staff");
+        List<CheckoutRequest> queue = requests.getOpenRequests(staff);
+        check(queue.size() == 2 && queue.get(0).getStatus() == RequestStatus.PENDING
+                && queue.get(1).getStatus() == RequestStatus.APPROVED, "Pending and approved survive restart");
+        Device camera = (Device) data.findItemByAssetId("C1");
+        CheckoutRequest approved = queue.get(1);
+        check(approved.getAssignedUnit() == camera && approved.getModel() == camera.getModel()
+                && camera.getAccessories().contains(data.findItemByAssetId("B1")), "Reserved kit keeps object identity");
+        Session student = login("student");
+        List<CheckoutRequest> history = requests.getRequestsByBorrower(student);
+        check(history.size() == 3 && history.get(0).getStatus() == RequestStatus.REJECTED
+                && requests.getBorrowingSlots(student) == 2, "Borrower history and quota survive restart");
+        Session ta = login("ta");
+        check(requests.getRequestsByBorrower(ta).isEmpty(), "Borrowers only see their own requests");
+        String id = requests.submitRequest(ta, camera.getModel());
+        check(id != null && history.stream().noneMatch(r -> r.getRequestId().equals(id)), "Unique ID after restart");
+
+        // Simulate the loan controller's handoff without depending on unfinished counter code.
+        camera.setStatus(ItemStatus.CHECKED_OUT);
+        data.findItemByAssetId("B1").setStatus(ItemStatus.CHECKED_OUT);
+        approved.markFulfilled();
+        Loan loan = new Loan("L1", approved, LocalDate.now(), LocalDate.now().plusDays(7));
+        loan.addItem(camera);
+        loan.addItem(data.findItemByAssetId("B1"));
+        data.addLoan(loan);
+        check(data.countBorrowingSlots(approved.getBorrower()) == 2, "One loan replaces one request for a kit");
+        loan.markExtensionPending();
+        check(data.countBorrowingSlots(approved.getBorrower()) == 2, "Pending extension still counts");
+        loan.extend(7);
+        loan.markReturnPending();
+        check(data.countBorrowingSlots(approved.getBorrower()) == 2, "Pending return still counts");
+        loan.close(LocalDate.now());
+        loan.getItems().forEach(item -> item.setStatus(ItemStatus.AVAILABLE));
+        check(data.countBorrowingSlots(approved.getBorrower()) == 1, "Closed loan releases the slot");
     }
 
     private static void blockSave(Path file, Runnable action) throws IOException {

@@ -28,7 +28,7 @@ public final class Main {
     private Main(AppData appData, DataStore dataStore) {
         authenticationController = new AuthenticationController(appData, dataStore);
         itemController = new ItemController(appData, dataStore, authenticationController);
-        requestController = new RequestController(appData, dataStore);
+        requestController = new RequestController(appData, dataStore, authenticationController);
         loanController = new LoanController(appData, dataStore);
         accountController = new AccountController(appData, dataStore, authenticationController);
     }

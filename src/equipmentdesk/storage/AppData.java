@@ -67,24 +67,36 @@ public class AppData {
 
     public boolean isInUse(Item item) {
         return item.getStatus() == ItemStatus.RESERVED || item.getStatus() == ItemStatus.CHECKED_OUT
-                || requests.stream().anyMatch(request -> request.getAssignedUnit() == item
-                    && (request.getStatus() == RequestStatus.PENDING || request.getStatus() == RequestStatus.APPROVED))
+                || requests.stream().anyMatch(request -> request.isOpen() && request.getAssignedUnit() == item)
                 || loans.stream().anyMatch(loan -> loan.getStatus() != LoanStatus.CLOSED && loan.getItems().contains(item));
     }
 
     public int countBorrowingSlots(Borrower borrower) {
-        // TODO
-        return 0;
+        int used = 0;
+        for (CheckoutRequest request : requests) {
+            if (request.getBorrower() == borrower && request.isOpen()) {
+                used++;
+            }
+        }
+        // Each open loan replaces its fulfilled request and occupies one slot for the whole kit.
+        for (Loan loan : loans) {
+            if (loan.getBorrower() == borrower && loan.getStatus() != LoanStatus.CLOSED) {
+                used++;
+            }
+        }
+        return used;
+    }
+
+    public List<CheckoutRequest> getRequests() {
+        return List.copyOf(requests);
     }
 
     public List<CheckoutRequest> findRequestsByBorrower(Borrower borrower) {
-        // TODO
-        return List.of();
+        return requests.stream().filter(request -> request.getBorrower() == borrower).toList();
     }
 
     public List<CheckoutRequest> findRequestsByStatus(RequestStatus status) {
-        // TODO
-        return List.of();
+        return requests.stream().filter(request -> request.getStatus() == status).toList();
     }
 
     public List<Loan> findLoansByBorrower(Borrower borrower) {
@@ -112,8 +124,16 @@ public class AppData {
     }
 
     public String nextRequestId() {
-        // TODO
-        return null;
+        // Requests stay on file after rejection and fulfillment.
+        int number = requests.size() + 1;
+        Set<String> ids = new HashSet<>();
+        for (CheckoutRequest request : requests) {
+            ids.add(request.getRequestId());
+        }
+        while (ids.contains("REQ-" + number)) {
+            number++;
+        }
+        return "REQ-" + number;
     }
 
     public String nextLoanId() {

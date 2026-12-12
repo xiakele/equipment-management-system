@@ -73,7 +73,7 @@ public class BorrowerWindow extends JFrame {
     }
 
     public void requestCheckout(EquipmentModel model) {
-        int usedSlots = requestController.getBorrowingSlots(borrower);
+        int usedSlots = requestController.getBorrowingSlots(session);
         int maxSlots = borrower.getMaxItems();
         int availableUnits = selectedEntry != null && selectedEntry.model() == model ? selectedEntry.availableCount() : 0;
 
@@ -94,24 +94,31 @@ public class BorrowerWindow extends JFrame {
     }
 
     public void confirmRequest(EquipmentModel model) {
-        String result = requestController.submitRequest(borrower, model);
+        String requestId = requestController.submitRequest(session, model);
         openMyRequests();
-        if (result == null) {
-            myRequestsPage.showNotice("The request could not be submitted. Nothing changed.", Badge.Tone.NEGATIVE);
-        } else {
-            myRequestsPage.showNotice(result, Badge.Tone.INFO);
+        if (requestId != null) {
+            myRequestsPage.showNotice(requestId + " submitted. A unit is reserved for you.", Badge.Tone.POSITIVE);
+            return;
         }
+        CatalogEntry entry = itemController.getAvailability(session, model);
+        String reason = "The request could not be saved. Nothing changed.";
+        if (requestController.getBorrowingSlots(session) >= borrower.getMaxItems()) {
+            reason = "Checkout limit reached. Return equipment to free a slot.";
+        } else if (entry != null && entry.availableCount() == 0) {
+            reason = "This model is out of stock. No unit was reserved.";
+        }
+        myRequestsPage.showNotice(reason, Badge.Tone.NEGATIVE);
     }
 
     public void openMyRequests() {
         myRequestsPage.clearNotice();
-        myRequestsPage.setRequests(requestController.getRequestsByBorrower(borrower));
+        myRequestsPage.setRequests(requestController.getRequestsByBorrower(session));
         showPage(MY_REQUESTS);
     }
 
     public void openMyLoans() {
         myLoansPage.clearNotice();
-        int usedSlots = requestController.getBorrowingSlots(borrower);
+        int usedSlots = requestController.getBorrowingSlots(session);
         myLoansPage.setLoans(loanController.getLoansByBorrower(borrower), borrower.getMaxItems() - usedSlots);
         showPage(MY_LOANS);
     }

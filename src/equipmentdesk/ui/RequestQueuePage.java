@@ -49,9 +49,9 @@ final class RequestQueuePage extends PageLayout {
                 : Labels.itemStatus(request.getAssignedUnit().getStatus()).text());
         detail.field("Submitted", Labels.date(request.getSubmittedOn()));
 
-        JButton reject = Theme.destructiveButton("Reject request");
-        reject.addActionListener(event -> window.review(request, false));
         if (request.getStatus() == RequestStatus.PENDING) {
+            JButton reject = Theme.destructiveButton("Reject request");
+            reject.addActionListener(event -> window.review(request, false));
             JButton approve = Theme.primaryButton("Approve request");
             approve.addActionListener(event -> window.review(request, true));
             detail.actions(approve, reject);
@@ -59,7 +59,7 @@ final class RequestQueuePage extends PageLayout {
             detail.note("Approved and reserved. Hand over the kit when the borrower arrives.", Badge.Tone.POSITIVE);
             JButton checkout = Theme.primaryButton("Process checkout");
             checkout.addActionListener(event -> window.openCheckout(request));
-            detail.actions(checkout, reject);
+            detail.actions(checkout);
         }
         detail.done();
     }
