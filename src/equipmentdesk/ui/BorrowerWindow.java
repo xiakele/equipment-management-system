@@ -119,12 +119,12 @@ public class BorrowerWindow extends JFrame {
     public void openMyLoans() {
         myLoansPage.clearNotice();
         int usedSlots = requestController.getBorrowingSlots(session);
-        myLoansPage.setLoans(loanController.getLoansByBorrower(borrower), borrower.getMaxItems() - usedSlots);
+        myLoansPage.setLoans(loanController.getLoansByBorrower(session), borrower.getMaxItems() - usedSlots);
         showPage(MY_LOANS);
     }
 
     public void extendLoan(Loan loan) {
-        boolean requested = loanController.requestExtension(loan);
+        boolean requested = loanController.requestExtension(session, loan);
         openMyLoans();
         if (requested) {
             myLoansPage.showNotice("Extension requested. Bring the full kit to the counter for examination.",
@@ -136,7 +136,7 @@ public class BorrowerWindow extends JFrame {
     }
 
     public void returnLoan(Loan loan) {
-        boolean requested = loanController.requestReturn(loan);
+        boolean requested = loanController.requestReturn(session, loan);
         openMyLoans();
         if (requested) {
             myLoansPage.showNotice("Return requested. Bring the full kit to the lending counter.", Badge.Tone.INFO);

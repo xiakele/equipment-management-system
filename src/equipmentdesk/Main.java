@@ -29,7 +29,7 @@ public final class Main {
         authenticationController = new AuthenticationController(appData, dataStore);
         itemController = new ItemController(appData, dataStore, authenticationController);
         requestController = new RequestController(appData, dataStore, authenticationController);
-        loanController = new LoanController(appData, dataStore);
+        loanController = new LoanController(appData, dataStore, authenticationController);
         accountController = new AccountController(appData, dataStore, authenticationController);
     }
 

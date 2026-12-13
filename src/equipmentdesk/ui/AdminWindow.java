@@ -122,7 +122,7 @@ public class AdminWindow extends JFrame {
     }
 
     public void checkOut(CheckoutRequest request, Set<Accessory> selectedAccessories) {
-        Loan loan = loanController.checkOut(request, selectedAccessories);
+        Loan loan = loanController.checkOut(session, request, selectedAccessories);
         openRequestQueue();
         if (loan == null) {
             requestQueuePage.showNotice("Checkout rejected. Nothing changed.", Badge.Tone.NEGATIVE);
@@ -134,13 +134,13 @@ public class AdminWindow extends JFrame {
 
     public void openPendingExaminations() {
         examinationPage.clearNotice();
-        examinationPage.setLoans(loanController.getPendingExaminations());
+        examinationPage.setLoans(loanController.getPendingExaminations(session));
         showPage(EXAMINATIONS);
     }
 
     public void recordDispositions(Loan loan, Map<String, InspectionDisposition> dispositions) {
         boolean extension = loan.getStatus() == LoanStatus.EXTENSION_PENDING;
-        boolean saved = loanController.confirmExamination(loan, dispositions);
+        boolean saved = loanController.confirmExamination(session, loan, dispositions);
         openPendingExaminations();
         if (!saved) {
             examinationPage.showNotice("Inspection rejected. Nothing changed.", Badge.Tone.NEGATIVE);
@@ -159,7 +159,7 @@ public class AdminWindow extends JFrame {
         if (!admin.hasPermission(Permission.VIEW_LOAN_HISTORY)) {
             return;
         }
-        List<Loan> loans = loanController.getLoanHistory(assetId);
+        List<Loan> loans = loanController.getLoanHistory(session, assetId);
         LocalDate today = LocalDate.now();
         Loan current = loans.stream().filter(loan -> loan.getStatus() != LoanStatus.CLOSED).findFirst().orElse(null);
 
@@ -290,7 +290,7 @@ public class AdminWindow extends JFrame {
     }
 
     void openCheckout(CheckoutRequest request) {
-        Set<Accessory> bundle = loanController.getBundledAccessories(request);
+        Set<Accessory> bundle = loanController.getBundledAccessories(session, request);
         Item unit = request.getAssignedUnit();
 
         FormDialog dialog = new FormDialog(this, "Process checkout", "Confirm checkout");

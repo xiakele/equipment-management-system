@@ -8,11 +8,14 @@ import equipmentdesk.domain.EquipmentModel;
 import equipmentdesk.domain.Item;
 import equipmentdesk.domain.ItemStatus;
 import equipmentdesk.domain.ItemType;
+import equipmentdesk.domain.Loan;
+import equipmentdesk.domain.LoanStatus;
 import equipmentdesk.domain.RequestStatus;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -29,6 +32,7 @@ public final class InventorySnapshot {
     private final Map<Item, ItemStatus> items = new LinkedHashMap<>();
     private final Map<Device, Set<Accessory>> bundles = new HashMap<>();
     private final Map<CheckoutRequest, RequestStatus> requests = new LinkedHashMap<>();
+    private final Map<Loan, LoanState> loans = new LinkedHashMap<>();
 
     public InventorySnapshot(AppData data) {
         models = new ArrayList<>(data.getModels());
@@ -37,6 +41,9 @@ public final class InventorySnapshot {
         }
         for (CheckoutRequest request : data.getRequests()) {
             putRequest(request, request.getStatus());
+        }
+        for (Loan loan : data.getLoans()) {
+            putLoan(loan);
         }
     }
 
@@ -54,6 +61,24 @@ public final class InventorySnapshot {
 
     public void putRequest(CheckoutRequest request, RequestStatus status) {
         requests.put(request, status);
+    }
+
+    public void putLoan(Loan loan) {
+        loans.put(loan, new LoanState(loan.getStatus(), loan.getDueDate(), loan.getExtensionCount(),
+                loan.getClosedOn()));
+    }
+
+    public void putLoan(Loan loan, LoanStatus status) {
+        loans.put(loan, new LoanState(status, loan.getDueDate(), loan.getExtensionCount(), null));
+    }
+
+    public void putExtendedLoan(Loan loan, int days) {
+        loans.put(loan, new LoanState(LoanStatus.ACTIVE, loan.getDueDate().plusDays(days),
+                loan.getExtensionCount() + 1, null));
+    }
+
+    public void putClosedLoan(Loan loan, LocalDate today) {
+        loans.put(loan, new LoanState(LoanStatus.CLOSED, loan.getDueDate(), loan.getExtensionCount(), today));
     }
 
     Properties encode() {
@@ -93,6 +118,27 @@ public final class InventorySnapshot {
             p.setProperty(key + "unit", request.getAssignedUnit().getAssetId());
             p.setProperty(key + "date", request.getSubmittedOn().toString());
             p.setProperty(key + "status", entry.getValue().name());
+        }
+        p.setProperty("loan.count", Integer.toString(loans.size()));
+        index = 0;
+        for (var entry : loans.entrySet()) {
+            String key = "loan." + index++ + ".";
+            Loan loan = entry.getKey();
+            LoanState state = entry.getValue();
+            p.setProperty(key + "id", loan.getLoanId());
+            p.setProperty(key + "request", loan.getRequest().getRequestId());
+            p.setProperty(key + "date", loan.getCheckedOutOn().toString());
+            p.setProperty(key + "due", state.dueDate().toString());
+            p.setProperty(key + "status", state.status().name());
+            p.setProperty(key + "extensions", Integer.toString(state.extensionCount()));
+            if (state.closedOn() != null) {
+                p.setProperty(key + "closed", state.closedOn().toString());
+            }
+            List<Item> units = loan.getItems();
+            p.setProperty(key + "item.count", Integer.toString(units.size()));
+            for (int i = 0; i < units.size(); i++) {
+                p.setProperty(key + "item." + i, units.get(i).getAssetId());
+            }
         }
         return p;
     }
@@ -155,9 +201,11 @@ public final class InventorySnapshot {
                 item.setStatus(status);
             }
         }
-        // The initial inventory-only format had no request section.
+        // Earlier formats had no request or loan section.
         p.putIfAbsent("request.count", "0");
+        p.putIfAbsent("loan.count", "0");
         restoreRequests(data, p, byId, assigned);
+        restoreLoans(data, p, byId);
         if (!new InventorySnapshot(data).encode().equals(p)) {
             throw new IllegalArgumentException("Inconsistent inventory fields");
         }
@@ -175,13 +223,7 @@ public final class InventorySnapshot {
                     || !(data.findAccount(required(p, key + "borrower")) instanceof Borrower borrower)) {
                 throw new IllegalArgumentException("Invalid request ID, borrower or assigned unit");
             }
-            LocalDate date;
-            try {
-                date = LocalDate.parse(required(p, key + "date"));
-            } catch (DateTimeParseException invalid) {
-                throw new IllegalArgumentException("Invalid request date", invalid);
-            }
-            CheckoutRequest request = new CheckoutRequest(id, borrower, unit.getModel(), unit, date);
+            CheckoutRequest request = new CheckoutRequest(id, borrower, unit.getModel(), unit, date(p, key + "date"));
             RequestStatus status = RequestStatus.valueOf(required(p, key + "status"));
             switch (status) {
                 case PENDING -> { }
@@ -203,6 +245,66 @@ public final class InventorySnapshot {
         }
     }
 
+    private static void restoreLoans(AppData data, Properties p, Map<String, Item> byId) {
+        Map<String, CheckoutRequest> requests = new HashMap<>();
+        for (CheckoutRequest request : data.getRequests()) {
+            requests.put(request.getRequestId(), request);
+        }
+        Set<String> ids = new HashSet<>();
+        Set<CheckoutRequest> fulfilled = new HashSet<>();
+        Set<Item> lent = new HashSet<>();
+        int loanCount = count(p, "loan.count");
+        for (int i = 0; i < loanCount; i++) {
+            String key = "loan." + i + ".";
+            String id = required(p, key + "id");
+            CheckoutRequest request = requests.get(required(p, key + "request"));
+            if (!ids.add(id) || request == null || request.getStatus() != RequestStatus.FULFILLED
+                    || !fulfilled.add(request)) {
+                throw new IllegalArgumentException("Invalid loan ID or request");
+            }
+            Loan loan = new Loan(id, request, date(p, key + "date"), date(p, key + "due"),
+                    count(p, key + "extensions"));
+            int itemCount = count(p, key + "item.count");
+            for (int j = 0; j < itemCount; j++) {
+                Item item = byId.get(required(p, key + "item." + j));
+                if (item == null) {
+                    throw new IllegalArgumentException("Unknown loan item");
+                }
+                loan.addItem(item);
+            }
+            switch (LoanStatus.valueOf(required(p, key + "status"))) {
+                case ACTIVE -> { }
+                case EXTENSION_PENDING -> loan.markExtensionPending();
+                case RETURN_PENDING -> loan.markReturnPending();
+                case CLOSED -> {
+                    loan.markReturnPending();
+                    loan.close(date(p, key + "closed"));
+                }
+            }
+            Item unit = request.getAssignedUnit();
+            Set<Accessory> bundle = unit instanceof Device device ? device.getAccessories() : Collections.emptySet();
+            if (loan.getItems().isEmpty() || (loan.getStatus() != LoanStatus.CLOSED && !loan.getItems().stream()
+                    .allMatch(item -> item.getStatus() == ItemStatus.CHECKED_OUT && lent.add(item)
+                            && (item == unit || bundle.contains(item))))) {
+                throw new IllegalArgumentException("Invalid items on loan " + id);
+            }
+            data.addLoan(loan);
+        }
+        if (byId.values().stream().anyMatch(item -> item.getStatus() == ItemStatus.CHECKED_OUT && !lent.contains(item))
+                || data.getRequests().stream().anyMatch(request -> request.getStatus() == RequestStatus.FULFILLED
+                && !fulfilled.contains(request))) {
+            throw new IllegalArgumentException("Checked-out item or fulfilled request has no open loan");
+        }
+    }
+
+    private static LocalDate date(Properties p, String key) {
+        try {
+            return LocalDate.parse(required(p, key));
+        } catch (DateTimeParseException invalid) {
+            throw new IllegalArgumentException("Invalid date for " + key, invalid);
+        }
+    }
+
     private static int count(Properties p, String key) {
         int count = Integer.parseInt(required(p, key));
         if (count < 0 || count > p.size()) {
@@ -217,5 +319,8 @@ public final class InventorySnapshot {
             throw new IllegalArgumentException("Missing inventory property " + key);
         }
         return value;
+    }
+
+    private record LoanState(LoanStatus status, LocalDate dueDate, int extensionCount, LocalDate closedOn) {
     }
 }

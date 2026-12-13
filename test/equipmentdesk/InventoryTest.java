@@ -227,7 +227,7 @@ public final class InventoryTest {
         String id = requests.submitRequest(ta, camera.getModel());
         check(id != null && history.stream().noneMatch(r -> r.getRequestId().equals(id)), "Unique ID after restart");
 
-        // Simulate the loan controller's handoff without depending on unfinished counter code.
+        // Build an unsaved loan by hand to check slot counting at each loan status; LoanTest covers the real flow.
         camera.setStatus(ItemStatus.CHECKED_OUT);
         data.findItemByAssetId("B1").setStatus(ItemStatus.CHECKED_OUT);
         approved.markFulfilled();

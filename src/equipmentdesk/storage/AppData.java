@@ -99,19 +99,22 @@ public class AppData {
         return requests.stream().filter(request -> request.getStatus() == status).toList();
     }
 
+    public List<Loan> getLoans() {
+        return List.copyOf(loans);
+    }
+
     public List<Loan> findLoansByBorrower(Borrower borrower) {
-        // TODO
-        return List.of();
+        return loans.stream().filter(loan -> loan.getBorrower() == borrower).toList();
     }
 
     public List<Loan> findLoansAwaitingExamination() {
-        // TODO
-        return List.of();
+        return loans.stream().filter(loan -> loan.getStatus() == LoanStatus.EXTENSION_PENDING
+                || loan.getStatus() == LoanStatus.RETURN_PENDING).toList();
     }
 
     public List<Loan> findLoansByAssetId(String assetId) {
-        // TODO
-        return List.of();
+        return loans.stream().filter(loan -> loan.getItems().stream()
+                .anyMatch(item -> item.getAssetId().equalsIgnoreCase(assetId))).toList();
     }
 
     public Account findAccount(String netId) {
@@ -137,8 +140,15 @@ public class AppData {
     }
 
     public String nextLoanId() {
-        // TODO
-        return null;
+        int number = loans.size() + 1;
+        Set<String> ids = new HashSet<>();
+        for (Loan loan : loans) {
+            ids.add(loan.getLoanId());
+        }
+        while (ids.contains("LOAN-" + number)) {
+            number++;
+        }
+        return "LOAN-" + number;
     }
 
     public void addEquipmentModel(EquipmentModel model) {
